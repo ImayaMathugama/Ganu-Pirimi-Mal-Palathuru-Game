@@ -38,6 +38,7 @@ button.alt{background:var(--green)}
 .pts{font-weight:800;border-radius:8px;padding:2px 12px;color:#fff;min-width:48px;text-align:center}
 .p10{background:var(--green)}.p5{background:#d98e04}.p0{background:#c0392b}
 .scroll{overflow-x:auto}
+td select{font:inherit;font-weight:800;color:var(--green);border:2px solid var(--line);border-radius:7px;padding:2px 4px;background:#fff}
 table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{border:1px solid var(--line);padding:6px 9px;text-align:center;white-space:nowrap}
 td small{display:block;font-weight:800;color:var(--green)}
@@ -67,7 +68,7 @@ firebase.initializeApp({
 });
 const db = firebase.database();
 const ROOT = "ganuPirimiGame/rooms/";
-const FIELDS = [["ganu","ගෑනු නම"],["pirimi","පිරිමි නම"],["mal","මල"],["palathuru","පලතුර"],["saththu","සතා"],["gama","ගම"],["rata","රට"],["film","චිත්‍රපටය"],["sindu","සිංදුව"]];
+const FIELDS = [["ganu","ගෑනු නම"],["pirimi","පිරිමි නම"],["mal","මල"],["palathuru","පලතුර"],["saththu","සතා"],["gama","ගම"],["rata","රට"],["bandaya","භාණ්ඩය"]];
 const LETTERS = "අ ආ ඇ ඈ ඉ ඊ උ ඌ එ ඒ ඔ ඕ ක ඛ ග ඝ ච ජ ට ඩ ණ ත ද ධ න ප බ භ ම ය ර ල ව ශ ෂ ස හ ළ ෆ".split(" ");
 const LIMIT = 100;        // countdown seconds
 const GRACE = 2500;       // ms allowed for last answers to arrive
@@ -182,6 +183,12 @@ const roundKey = () => "r" + room.round;
 const myAnswers = () => ((room.answers || {})[roundKey()] || {})[pid] || {};
 const isDone = id => !!((room.done || {})[roundKey()] || {})[id];
 const elapsed = () => room && room.finishAt ? (now() - room.finishAt) / 1000 : 0;
+// true when every connected player has pressed finish
+function allDone(r){
+  const done = (r.done || {})["r" + r.round] || {};
+  const online = Object.keys(r.players || {}).filter(id => r.players[id].online);
+  return online.length > 0 && online.every(id => done[id]);
+}
 function nextTurn(){
   const all = players(), i = all.findIndex(p => p.id === room.turn);
   for(let n = 1; n <= all.length; n++){ const p = all[(i + n + all.length) % all.length]; if(p.online) return p; }
@@ -274,7 +281,8 @@ function finalize(){
   if(finalizing) return;
   finalizing = true;
   tx(r => {
-    if(r.state !== "playing" || !r.finishAt || now() - r.finishAt < LIMIT*1000 + GRACE) return false;
+    const timeUp = r.finishAt && now() - r.finishAt >= LIMIT*1000 + GRACE;
+    if(r.state !== "playing" || !(timeUp || allDone(r))) return false;
     const answers = (r.answers || {})["r"+r.round] || {};
     const ids = Object.keys(r.players).filter(id => answers[id] || r.players[id].online)
       .sort((a,b) => r.players[a].joined - r.players[b].joined);
@@ -309,10 +317,15 @@ function renderResults(){
   const final = i >= FIELDS.length;
   const marks = !final && t % STEP >= SHOW_MARKS;
   const nxt = nextTurn();
-  const sig = ["res", room.round, final ? "f" : i + "-" + marks, JSON.stringify(players())].join("|");
+  const judge = room.turn === pid, chooser = room.players[room.turn] || {};
+  const sig = ["res", room.round, final ? "f" : i + "-" + marks, JSON.stringify(players()), JSON.stringify(res.rows)].join("|");
   if(view === sig) return;
   view = sig;
   let body;
+  const left = document.querySelector(".scroll")?.scrollLeft || 0; // keep table position while editing
+  const cell = (id,k) => judge
+    ? `<select data-id="${id}" data-k="${k}">${[0,5,10].map(v => `<option ${res.rows[id].m[k] === v ? "selected" : ""}>${v}</option>`).join("")}</select>`
+    : `<small>${res.rows[id].m[k]}</small>`;
   if(!final){
     const [k,title] = FIELDS[Math.max(0,i)];
     body = `<div class="card"><div class="mute">${i+1} / ${FIELDS.length} · අකුර ${esc(room.letter)}</div><h2>${title}</h2>
@@ -321,26 +334,41 @@ function renderResults(){
       </div><button id="skipres" class="alt">අවසාන ප්‍රතිඵල බලන්න</button>`;
   } else {
     const ranked = players().sort((a,b) => (b.total||0) - (a.total||0));
-    body = `<div class="card"><h2>වටය ${room.round} ප්‍රතිඵල · අකුර ${esc(room.letter)}</h2><div class="scroll"><table>
+    body = `<div class="card"><h2>වටය ${room.round} ප්‍රතිඵල · අකුර ${esc(room.letter)}</h2><p class="mute">${judge ? "වැරදි පිළිතුරු තියෙනවා නම් ලකුණු වෙනස් කරන්න (0 / 5 / 10), ඊට පස්සේ ඊළඟ වටය ඔබන්න." : `ලකුණු වෙනස් කළ හැක්කේ අකුර තෝරපු ${esc(chooser.name)}ට පමණයි.`}</p><div class="scroll"><table>
       <tr><th></th>${ids.map(id => `<th>${esc(res.rows[id].name)}</th>`).join("")}</tr>
-      ${FIELDS.map(([k,t]) => `<tr><th>${t}</th>${ids.map(id => `<td>${esc(res.rows[id].a[k]) || "—"}<small>${res.rows[id].m[k]}</small></td>`).join("")}</tr>`).join("")}
+      ${FIELDS.map(([k,t]) => `<tr><th>${t}</th>${ids.map(id => `<td>${esc(res.rows[id].a[k]) || "—"}<div>${cell(id,k)}</div></td>`).join("")}</tr>`).join("")}
       <tr><th>මේ වටය</th>${ids.map(id => `<th>${res.rows[id].sum}</th>`).join("")}</tr></table></div></div>
       <div class="card"><h2>මුළු ලකුණු</h2>${ranked.map((p,n) => `<div class="row"><span>${n+1}. ${esc(p.name)}</span><b>${p.total||0}</b></div>`).join("")}
-      <button class="wide" id="next">ඊළඟ වටය (${esc(nxt.name)} අකුර තෝරයි)</button></div>`;
+      ${judge || !chooser.online
+        ? `<button class="wide" id="next">ඊළඟ වටය (${esc(nxt.name)} අකුර තෝරයි)</button>`
+        : `<p class="mute">${esc(chooser.name)} ඊළඟ වටය පටන් ගන්නකම් ඉන්න…</p>`}</div>`;
   }
   $("app").innerHTML = header() + body;
   $("who").innerHTML = chips(false, final ? {} : res.rows); bindShare();
+  if(document.querySelector(".scroll")) document.querySelector(".scroll").scrollLeft = left;
+  document.querySelectorAll("select[data-id]").forEach(el => el.onchange = () => setMark(el.dataset.id, el.dataset.k, Number(el.value)));
   if($("skipres")) $("skipres").onclick = () => { skipped = room.round; renderResults(); };
   if($("next")) $("next").onclick = () => tx(r => {
-    if(r.state !== "results") return false;
+    if(r.state !== "results" || (r.turn !== pid && r.players[r.turn]?.online)) return false;
     r.turn = nextTurn().id; r.round++; r.state = "pick"; r.letter = null; r.finishAt = null; r.results = null;
     if(Object.keys(r.used || {}).length >= LETTERS.length) r.used = null;
+  });
+}
+
+function setMark(id, k, value){
+  const round = room.round;
+  tx(r => {
+    if(r.state !== "results" || r.round !== round || r.turn !== pid) return false;
+    const row = r.results.rows[id], diff = value - row.m[k];
+    row.m[k] = value; row.sum += diff;
+    if(r.players[id]) r.players[id].total += diff;
   });
 }
 
 /* ---------- clock ---------- */
 function tick(){
   if(!room || room.state !== "playing" || !$("clock")) return;
+  if(allDone(room)) return finalize();
   if(!room.finishAt){ $("clock").textContent = "0"; $("tl").textContent = "කවුරුහරි ඉවර කළාම ගණන් කිරීම පටන් ගනී"; return; }
   const e = elapsed();
   $("clock").textContent = Math.min(LIMIT, Math.max(0, Math.floor(e)));
