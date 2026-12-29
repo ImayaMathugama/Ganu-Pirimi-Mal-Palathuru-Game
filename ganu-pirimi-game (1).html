@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="si">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ගෑනු පිරිමි මල් පලතුරු</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0f2f2a;--card:#fffdf6;--ink:#16211f;--mute:#6b746f;--line:#e3dfd0;--accent:#e8602c;--green:#2e8b57;--gold:#f4b93e}
+*{box-sizing:border-box}
+body{margin:0;font-family:'Noto Sans Sinhala','Iskoola Pota',sans-serif;background:var(--bg);color:var(--ink);min-height:100vh}
+main{max-width:760px;margin:0 auto;padding:14px 12px 60px}
+h1{color:var(--gold);text-align:center;font-size:clamp(20px,5vw,30px);margin:8px 0 14px}
+h2{margin:0 0 10px;font-size:19px}
+.card{background:var(--card);border-radius:14px;padding:18px;margin-bottom:12px}
+label{display:block;font-weight:600;font-size:14px;margin:10px 0 4px}
+input{width:100%;font:inherit;font-size:17px;padding:10px 12px;border:2px solid var(--line);border-radius:9px;background:#fff}
+input:focus{outline:none;border-color:var(--accent)}
+input:disabled{background:#eeeae0;color:#666}
+input.bad{border-color:#c0392b;background:#fdecea}
+button{font:inherit;font-weight:800;border:0;border-radius:10px;padding:12px 18px;background:var(--accent);color:#fff;cursor:pointer}
+button:disabled{opacity:.4;cursor:default}
+button.alt{background:var(--green)}
+.wide{width:100%;margin-top:14px}
+.mute{color:var(--mute);font-size:14px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{background:#efeadb;border-radius:20px;padding:3px 12px;font-size:14px;font-weight:600}
+.chip.off{opacity:.4}
+.chip.done{background:var(--green);color:#fff}
+.letters{display:grid;grid-template-columns:repeat(auto-fill,minmax(48px,1fr));gap:7px}
+.letters button{font-size:22px;padding:8px 0;background:var(--green)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}
+@media(max-width:520px){.grid{grid-template-columns:1fr}}
+.bar{position:sticky;top:0;z-index:5;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.big{font-size:44px;font-weight:800;line-height:1.1;color:var(--accent)}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid var(--line)}
+.row b{font-size:19px;word-break:break-word}
+.pts{font-weight:800;border-radius:8px;padding:2px 12px;color:#fff;min-width:48px;text-align:center}
+.p10{background:var(--green)}.p5{background:#d98e04}.p0{background:#c0392b}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{border:1px solid var(--line);padding:6px 9px;text-align:center;white-space:nowrap}
+td small{display:block;font-weight:800;color:var(--green)}
+#err{background:#c0392b;color:#fff;border-radius:10px;padding:12px;margin-bottom:12px;display:none}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+  <h1>ගෑනු · පිරිමි · මල් · පලතුරු</h1>
+  <div id="err"></div>
+  <div id="app"></div>
+</main>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script>
+"use strict";
+firebase.initializeApp({
+  apiKey: "AIzaSyCZPHTcb6bAqeh-bLxbCCQkHHPinW8wbd0",
+  authDomain: "ansell-employee-day.firebaseapp.com",
+  databaseURL: "https://ansell-employee-day-default-rtdb.firebaseio.com",
+  projectId: "ansell-employee-day",
+  storageBucket: "ansell-employee-day.firebasestorage.app",
+  messagingSenderId: "806738383832",
+  appId: "1:806738383832:web:cbba30e209685b110998ad"
+});
+const db = firebase.database();
+const ROOT = "ganuPirimiGame/rooms/";
+const FIELDS = [["ganu","ගෑනු නම"],["pirimi","පිරිමි නම"],["mal","මල"],["palathuru","පලතුර"],["saththu","සතා"],["gama","ගම"],["rata","රට"],["film","චිත්‍රපටය"],["sindu","සිංදුව"]];
+const LETTERS = "අ ආ ඇ ඈ ඉ ඊ උ ඌ එ ඒ ඔ ඕ ක ඛ ග ඝ ච ජ ට ඩ ණ ත ද ධ න ප බ භ ම ය ර ල ව ශ ෂ ස හ ළ ෆ".split(" ");
+const LIMIT = 100;        // countdown seconds
+const GRACE = 2500;       // ms allowed for last answers to arrive
+const STEP = 8000;        // ms per field on the results screen
+const SHOW_MARKS = 3500;  // ms before marks appear
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const clean = s => String(s ?? "").normalize("NFC").replace(/[\u200B-\u200D\uFEFF]/g,"").trim();
+/* ---------- Singlish support ---------- */
+// Sinhala is converted to English letters, so "සමන්" and "saman" count as the same answer.
+const pairs = str => Object.fromEntries(str.split(" ").map(x => x.split(":")));
+const CONS = pairs("ක:k ඛ:kh ග:g ඝ:gh ඞ:n ඟ:ng ච:ch ඡ:ch ජ:j ඣ:j ඤ:n ඥ:gn ඦ:nj ට:t ඨ:t ඩ:d ඪ:d ණ:n ඬ:nd ත:th ථ:th ද:d ධ:dh න:n ඳ:nd ප:p ඵ:p බ:b භ:bh ම:m ඹ:mb ය:y ර:r ල:l ව:w ශ:sh ෂ:sh ස:s හ:h ළ:l ෆ:f");
+const VOWELS = pairs("අ:a ආ:a ඇ:a ඈ:a ඉ:i ඊ:i උ:u ඌ:u ඍ:ru එ:e ඒ:e ඓ:ai ඔ:o ඕ:o ඖ:au");
+const SIGNS = pairs("ා:a ැ:a ෑ:a ි:i ී:i ු:u ූ:u ෘ:ru ෲ:ru ෙ:e ේ:e ෛ:ai ො:o ෝ:o ෞ:au");
+function roman(s){
+  const c = [...s.normalize("NFD").normalize("NFC")];
+  let out = "";
+  c.forEach((ch, i) => {
+    if(CONS[ch]){
+      out += CONS[ch];
+      const n = c[i+1];
+      if(!SIGNS[n] && n !== "්") out += "a";
+    } else if(ch === "ං") out += "n";
+    else if(ch === "ඃ") out += "h";
+    else if(ch !== "්") out += VOWELS[ch] || SIGNS[ch] || ch;
+  });
+  return out;
+}
+// Ignores common spelling differences: aa/a, th/t, dh/d, w/v, spaces, capitals.
+const key = s => roman(clean(s).toLowerCase()).replace(/[\s.,\-_'"!?]/g,"")
+  .replace(/a[ae]/g,"a").replace(/ee|ii/g,"i").replace(/oo|uu/g,"u")
+  .replace(/th/g,"t").replace(/dh/g,"d").replace(/w/g,"v");
+// Which English spellings are accepted for each Sinhala letter
+const SOUND = {
+  "අ":/^a(?![aeiu])/, "ආ":/^a/, "ඇ":/^a(?![iu])/, "ඈ":/^a(?![iu])/, "ඉ":/^i/, "ඊ":/^(i|ee)/,
+  "උ":/^u/, "ඌ":/^(u|oo)/, "එ":/^e(?!e)/, "ඒ":/^e/, "ඔ":/^o(?!o)/, "ඕ":/^o/,
+  "ක":/^[kc](?!h)/, "ඛ":/^k/, "ග":/^g(?!h)/, "ඝ":/^g/, "ච":/^c/, "ජ":/^j/,
+  "ට":/^t(?!h)/, "ඩ":/^d(?!h)/, "ණ":/^n/, "ත":/^th/, "ද":/^d/, "ධ":/^d/, "න":/^n/,
+  "ප":/^p(?!h)/, "බ":/^b(?!h)/, "භ":/^b/, "ම":/^m/, "ය":/^y/, "ර":/^r/, "ල":/^l/, "ව":/^[wv]/,
+  "ශ":/^sh/, "ෂ":/^sh/, "ස":/^s(?!h)/, "හ":/^h/, "ළ":/^l/, "ෆ":/^(f|ph)/
+};
+const HINT = l => (VOWELS[l] || CONS[l] || "");
+const startsOk = (s, letter) => {
+  const v = clean(s).toLowerCase();
+  return /^[a-z]/.test(v) ? !!SOUND[letter] && SOUND[letter].test(v) : v.startsWith(letter);
+};
+const store = {get(k){try{return sessionStorage.getItem(k)}catch(e){return null}}, set(k,v){try{sessionStorage.setItem(k,v)}catch(e){}}};
+
+let pid = store.get("gp_pid") || Math.random().toString(36).slice(2,10);
+store.set("gp_pid", pid);
+let code = "", ref = null, room = null, offset = 0, view = "", saveTimer = null, finalizing = false, skipped = 0;
+const now = () => Date.now() + offset;
+db.ref(".info/serverTimeOffset").on("value", s => offset = s.val() || 0);
+
+function fail(e){
+  if(e && e.message === "set") return; // a local write interrupted an update; it is retried
+  console.error(e);
+  const denied = String(e && (e.code || e.message)).toUpperCase().includes("PERMISSION");
+  $("err").style.display = "block";
+  $("err").textContent = denied
+    ? "Firebase rules වලින් ඉඩ නැහැ. ganuPirimiGame සඳහා read/write rule එක එක් කරන්න."
+    : "Firebase සම්බන්ධ වීමේ දෝෂයක්. Internet එක බලා page එක refresh කරන්න.";
+}
+// Atomic update of the whole room. fn returns false to leave it unchanged.
+const tx = fn => ref.transaction(r => { if(r === null) return r; return fn(r) === false ? undefined : r; }, undefined, false).catch(fail);
+
+/* ---------- join ---------- */
+function joinScreen(){
+  view = "join";
+  const q = new URLSearchParams(location.search).get("room") || "";
+  $("app").innerHTML = `<div class="card">
+    <label for="nm">ඔයාගේ නම</label><input id="nm" maxlength="20" value="${esc(store.get("gp_name"))}">
+    <label for="rc">Room code</label><input id="rc" maxlength="6" value="${esc(q.toUpperCase())}" style="text-transform:uppercase">
+    <button class="wide" id="go">ක්‍රීඩාවට එකතු වෙන්න</button></div>`;
+  $("go").onclick = join;
+}
+async function join(){
+  const name = clean($("nm").value);
+  if(!name){ $("nm").focus(); return; }
+  code = clean($("rc").value).toUpperCase().replace(/[^A-Z0-9]/g,"") || Math.random().toString(36).slice(2,7).toUpperCase();
+  $("go").disabled = true;
+  ref = db.ref(ROOT + code);
+  try{
+    await ref.transaction(r => {
+      r = r || {state:"pick", round:1, turn:null};
+      r.players = r.players || {};
+      // a returning player (same name, currently offline) keeps their marks
+      if(!r.players[pid]){
+        const old = Object.keys(r.players).find(k => r.players[k].name === name && !r.players[k].online);
+        if(old) pid = old;
+      }
+      const p = r.players[pid] || {joined: now(), total: 0};
+      p.name = name; p.online = true;
+      r.players[pid] = p;
+      if(!r.turn) r.turn = pid;
+      return r;
+    }, undefined, false);
+  }catch(e){ $("go").disabled = false; return fail(e); }
+  store.set("gp_pid", pid); store.set("gp_name", name);
+  history.replaceState(null, "", "?room=" + code);
+  const online = ref.child("players/" + pid + "/online");
+  db.ref(".info/connected").on("value", s => {
+    if(s.val()){ online.onDisconnect().set(false); online.set(true); }
+  });
+  ref.on("value", s => { room = s.val(); render(); }, fail);
+}
+
+/* ---------- helpers ---------- */
+const players = () => Object.entries(room.players || {}).map(([id,p]) => ({id, ...p})).sort((a,b) => a.joined - b.joined);
+const roundKey = () => "r" + room.round;
+const myAnswers = () => ((room.answers || {})[roundKey()] || {})[pid] || {};
+const isDone = id => !!((room.done || {})[roundKey()] || {})[id];
+const elapsed = () => room && room.finishAt ? (now() - room.finishAt) / 1000 : 0;
+function nextTurn(){
+  const all = players(), i = all.findIndex(p => p.id === room.turn);
+  for(let n = 1; n <= all.length; n++){ const p = all[(i + n + all.length) % all.length]; if(p.online) return p; }
+  return all[0];
+}
+const chips = (showDone, hidden = {}) => `<div class="chips">${players().map(p =>
+  `<span class="chip ${p.online?"":"off"} ${showDone && isDone(p.id)?"done":""}">${esc(p.name)} · ${(p.total||0) - (hidden[p.id]?.sum||0)}</span>`).join("")}</div>`;
+const header = () => `<div class="card"><div class="row" style="border:0;padding-top:0"><span>Room: <b>${esc(code)}</b> · වටය ${room.round}</span>
+  <button class="alt" id="share">Link copy</button></div><div id="who"></div></div>`;
+function bindShare(){
+  $("share").onclick = () => {
+    const url = location.href;
+    (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject())
+      .then(() => $("share").textContent = "Copy වුණා ✓").catch(() => prompt("Link:", url));
+  };
+}
+
+/* ---------- screens ---------- */
+function render(){
+  if(!room) return;
+  if(room.state === "pick") renderPick();
+  else if(room.state === "playing") renderPlay();
+  else renderResults();
+}
+
+function renderPick(){
+  view = "pick";
+  const chooser = room.players[room.turn] || {};
+  const used = Object.values(room.used || {});
+  const mine = room.turn === pid;
+  $("app").innerHTML = header() + `<div class="card">${mine
+    ? `<h2>ඔයාගේ වාරය! අකුරක් තෝරන්න</h2><div class="letters">${LETTERS.map(l => `<button data-l="${l}" ${used.includes(l)?"disabled":""}>${l}</button>`).join("")}</div>`
+    : `<h2>${esc(chooser.name)} අකුරක් තෝරනකම් ඉන්න…</h2>${chooser.online ? "" : `<button id="skip">ඊළඟ කෙනාට වාරය දෙන්න</button>`}`}</div>`;
+  $("who").innerHTML = chips(false); bindShare();
+  document.querySelectorAll("[data-l]").forEach(b => b.onclick = () => tx(r => {
+    if(r.state !== "pick" || r.turn !== pid) return false;
+    r.letter = b.dataset.l; r.state = "playing"; r.finishAt = null; r.results = null;
+    r.used = r.used || {}; r.used[roundKey()] = r.letter;
+  }));
+  if($("skip")) $("skip").onclick = () => tx(r => { if(r.state !== "pick" || r.turn !== room.turn) return false; r.turn = nextTurn().id; });
+}
+
+function renderPlay(){
+  // Build the form only once per round so typing is never interrupted.
+  if(view !== "play" + room.round){
+    view = "play" + room.round; finalizing = false;
+    const a = myAnswers();
+    $("app").innerHTML = header() + `<div class="card bar"><div>අකුර<div class="big">${esc(room.letter)} <small class="mute">(${HINT(room.letter)})</small></div><div class="mute">සිංහලෙන් හෝ Singlish</div></div>
+      <div style="text-align:right"><div class="mute" id="tl"></div><div class="big" id="clock"></div></div></div>
+      <div class="card"><div class="grid">${FIELDS.map(([k,t]) =>
+        `<div><label for="f_${k}">${t}</label><input id="f_${k}" maxlength="60" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(a[k])}"></div>`).join("")}</div>
+      <button class="wide" id="finish">ඉවරයි!</button><div class="mute" id="hint"></div></div>`;
+    bindShare();
+    FIELDS.forEach(([k]) => $("f_"+k).addEventListener("input", () => {
+      checkForm(); clearTimeout(saveTimer); saveTimer = setTimeout(save, 300);
+    }));
+    $("finish").onclick = finish;
+  }
+  $("who").innerHTML = chips(true);
+  checkForm(); tick();
+}
+function checkForm(){
+  let filled = 0;
+  FIELDS.forEach(([k]) => {
+    const el = $("f_"+k), v = clean(el.value);
+    if(v) filled++;
+    el.classList.toggle("bad", !!v && !startsOk(v, room.letter));
+  });
+  const locked = isDone(pid) || (room.finishAt && elapsed() >= LIMIT);
+  FIELDS.forEach(([k]) => $("f_"+k).disabled = !!locked);
+  $("finish").disabled = !!locked || filled < FIELDS.length;
+  $("hint").textContent = locked ? "ඔයාගේ පිළිතුරු lock වුණා." : filled < FIELDS.length ? `කොටු ${FIELDS.length} ම පිරෙව්වාම "ඉවරයි" ඔබන්න (${filled}/${FIELDS.length})` : "";
+}
+function save(){
+  clearTimeout(saveTimer); saveTimer = null;
+  if(!room || room.state !== "playing" || view !== "play" + room.round || isDone(pid) || elapsed() >= LIMIT) return;
+  const a = {};
+  FIELDS.forEach(([k]) => a[k] = clean($("f_"+k).value));
+  ref.child(`answers/${roundKey()}/${pid}`).set(a).catch(fail);
+}
+function finish(){
+  save();
+  ref.child(`done/${roundKey()}/${pid}`).set(true).catch(fail);
+  // only the first "finish" starts the clock
+  tx(r => { if(r.state !== "playing" || r.finishAt) return false; r.finishAt = firebase.database.ServerValue.TIMESTAMP; });
+}
+
+/* ---------- scoring (runs exactly once, inside a transaction) ---------- */
+function finalize(){
+  if(finalizing) return;
+  finalizing = true;
+  tx(r => {
+    if(r.state !== "playing" || !r.finishAt || now() - r.finishAt < LIMIT*1000 + GRACE) return false;
+    const answers = (r.answers || {})["r"+r.round] || {};
+    const ids = Object.keys(r.players).filter(id => answers[id] || r.players[id].online)
+      .sort((a,b) => r.players[a].joined - r.players[b].joined);
+    const res = {at: now(), rows: {}, order: ids};
+    ids.forEach(id => res.rows[id] = {name: r.players[id].name, a: {}, m: {}, sum: 0});
+    FIELDS.forEach(([k]) => {
+      const count = new Map();
+      ids.forEach(id => {
+        const v = (answers[id] || {})[k] || "";
+        res.rows[id].a[k] = v;
+        if(key(v) && startsOk(v, r.letter)) count.set(key(v), (count.get(key(v)) || 0) + 1);
+      });
+      ids.forEach(id => {
+        const v = res.rows[id].a[k];
+        const m = key(v) && startsOk(v, r.letter) ? (count.get(key(v)) > 1 ? 5 : 10) : 0;
+        res.rows[id].m[k] = m; res.rows[id].sum += m;
+      });
+    });
+    ids.forEach(id => r.players[id].total = (r.players[id].total || 0) + res.rows[id].sum);
+    r.results = res; r.state = "results";
+  }).then(() => finalizing = false);
+}
+
+/* ---------- results slideshow (same timing on every device) ---------- */
+function renderResults(){
+  const res = room.results;
+  if(!res) return;
+  const t = now() - res.at;
+  let i = Math.floor(t / STEP);
+  if(skipped === room.round) i = FIELDS.length;
+  const ids = res.order || [];
+  const final = i >= FIELDS.length;
+  const marks = !final && t % STEP >= SHOW_MARKS;
+  const nxt = nextTurn();
+  const sig = ["res", room.round, final ? "f" : i + "-" + marks, JSON.stringify(players())].join("|");
+  if(view === sig) return;
+  view = sig;
+  let body;
+  if(!final){
+    const [k,title] = FIELDS[Math.max(0,i)];
+    body = `<div class="card"><div class="mute">${i+1} / ${FIELDS.length} · අකුර ${esc(room.letter)}</div><h2>${title}</h2>
+      ${ids.map(id => { const r = res.rows[id]; return `<div class="row"><span>${esc(r.name)}</span><b>${esc(r.a[k]) || "—"}</b>
+        <span>${marks ? `<span class="pts p${r.m[k]}">${r.m[k]}</span>` : "…"}</span></div>`; }).join("")}
+      </div><button id="skipres" class="alt">අවසාන ප්‍රතිඵල බලන්න</button>`;
+  } else {
+    const ranked = players().sort((a,b) => (b.total||0) - (a.total||0));
+    body = `<div class="card"><h2>වටය ${room.round} ප්‍රතිඵල · අකුර ${esc(room.letter)}</h2><div class="scroll"><table>
+      <tr><th></th>${ids.map(id => `<th>${esc(res.rows[id].name)}</th>`).join("")}</tr>
+      ${FIELDS.map(([k,t]) => `<tr><th>${t}</th>${ids.map(id => `<td>${esc(res.rows[id].a[k]) || "—"}<small>${res.rows[id].m[k]}</small></td>`).join("")}</tr>`).join("")}
+      <tr><th>මේ වටය</th>${ids.map(id => `<th>${res.rows[id].sum}</th>`).join("")}</tr></table></div></div>
+      <div class="card"><h2>මුළු ලකුණු</h2>${ranked.map((p,n) => `<div class="row"><span>${n+1}. ${esc(p.name)}</span><b>${p.total||0}</b></div>`).join("")}
+      <button class="wide" id="next">ඊළඟ වටය (${esc(nxt.name)} අකුර තෝරයි)</button></div>`;
+  }
+  $("app").innerHTML = header() + body;
+  $("who").innerHTML = chips(false, final ? {} : res.rows); bindShare();
+  if($("skipres")) $("skipres").onclick = () => { skipped = room.round; renderResults(); };
+  if($("next")) $("next").onclick = () => tx(r => {
+    if(r.state !== "results") return false;
+    r.turn = nextTurn().id; r.round++; r.state = "pick"; r.letter = null; r.finishAt = null; r.results = null;
+    if(Object.keys(r.used || {}).length >= LETTERS.length) r.used = null;
+  });
+}
+
+/* ---------- clock ---------- */
+function tick(){
+  if(!room || room.state !== "playing" || !$("clock")) return;
+  if(!room.finishAt){ $("clock").textContent = "0"; $("tl").textContent = "කවුරුහරි ඉවර කළාම ගණන් කිරීම පටන් ගනී"; return; }
+  const e = elapsed();
+  $("clock").textContent = Math.min(LIMIT, Math.max(0, Math.floor(e)));
+  $("tl").textContent = e >= LIMIT ? "කාලය ඉවරයි!" : "100 වෙනකම් ඉක්මන් කරන්න!";
+  // keep what was typed just before the deadline, then lock
+  if(e >= LIMIT - 0.4 && e < LIMIT && saveTimer) save();
+  if(e >= LIMIT) checkForm();
+  if(e >= LIMIT + GRACE/1000) finalize();
+}
+setInterval(() => { if(!room) return; if(room.state === "playing") tick(); else if(room.state === "results") renderResults(); }, 200);
+
+joinScreen();
+</script>
+</body>
+</html>
